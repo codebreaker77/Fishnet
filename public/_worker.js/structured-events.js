@@ -54,7 +54,9 @@ export async function readStructuredPages(urls, signal) {
       redirect: 'manual', headers: { Accept: 'text/html' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(5500)])
     });
-    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) return null;
+    if (!response.ok) return { problem: 'HTTP ' + response.status };
+    if (!response.body || !response.headers.get('content-type')?.includes('text/html'))
+      return { problem: 'Source did not return HTML' };
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let html = '';
     try {
@@ -67,8 +69,11 @@ export async function readStructuredPages(urls, signal) {
       await reader.cancel().catch(() => {});
       reader.releaseLock();
     }
-    return structuredEvents(html, url);
+    return { rows: structuredEvents(html, url) };
   }));
-  const pages = results.filter(result => result.status === 'fulfilled' && result.value !== null);
-  return { rows: pages.flatMap(page => page.value), pagesRead: pages.length };
+  const pages = results.filter(result => result.status === 'fulfilled' && result.value.rows);
+  const problems = results.filter(result => result.status === 'rejected' || result.value.problem)
+    .map(result => result.status === 'fulfilled' ? result.value.problem :
+      String(result.reason?.message || result.reason?.name || 'Network error').slice(0, 140));
+  return { rows: pages.flatMap(page => page.value.rows), pagesRead: pages.length, problem: [...new Set(problems)].join('; ') };
 }

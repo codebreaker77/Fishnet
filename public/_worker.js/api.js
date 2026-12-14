@@ -150,7 +150,7 @@ export async function search({ request, env }) {
               send({ type: 'source', name: source.name,
                 state: report.pagesRead || report.noHits ? 'Checked' : 'Unavailable',
                 count: events.filter(event => event.sources.some(item => item.name === source.name)).length,
-                detail: report.noHits ? 'No relevant pages found.' : report.pagesRead ? '' : 'The listing could not be read.' });
+                detail: report.noHits ? 'No relevant pages found.' : report.pagesRead ? '' : report.problem || 'The listing could not be read.' });
               if (found.length) send({ type: 'results', events });
             } catch (error) {
               send({ type: 'source', name: source.name, state: 'Unavailable',
