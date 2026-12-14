@@ -42,7 +42,6 @@
             <label>Format<select name="mode"><option value="">On-site and hybrid</option><option>Hybrid</option><option>On-site</option></select></label>
             <label>Interests<input name="interest" placeholder="Any" maxlength="160"></label>
             <label>Institution<input name="institution" placeholder="Optional" maxlength="120"></label>
-            <label>Study year<input name="year" type="number" min="1" max="8" placeholder="Optional"></label>
             <label>Team size<input name="team" type="number" min="1" max="20" placeholder="Optional"></label>
           </div>
         </form>
@@ -53,13 +52,15 @@
         </div>
         <div class="cast-status" id="cast-status" hidden>
           <strong id="cast-title">Casting the net…</strong><span id="cast-location"></span>
-          <button id="view-catch" class="secondary" type="button" hidden>View results</button>
+          <div class="cast-actions">
+            <button id="new-search" class="secondary" type="button">Edit search</button>
+            <button id="view-catch" class="secondary" type="button" hidden>View results</button>
+          </div>
         </div>
       </section>
       <section id="results" class="results" aria-labelledby="view-title">
         <div class="view-header">
           <div><h2 id="view-title">Ocean</h2><p id="summary"></p></div>
-          <button id="new-search" class="secondary" type="button" hidden>Edit search</button>
         </div>
         <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
         <div id="tools" class="tools" hidden>

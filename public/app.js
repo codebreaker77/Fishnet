@@ -223,7 +223,6 @@ function render() {
   $('#feedback').textContent = notice;
   $('#feedback').hidden = !notice;
   $('#coverage').hidden = log || !started;
-  $('#new-search').hidden = !started && active === 'ocean';
   $('#cancel').hidden = !searchController;
   $('#tools').hidden = !base.length;
   const map = $('#source-list');
@@ -524,7 +523,10 @@ form.addEventListener('invalid', event => {
   if (event.target.closest('#filters') && $('#filters').hidden) $('#filters-button').click();
 }, true);
 $('#cancel').addEventListener('click', () => searchController?.abort());
-$('#new-search').addEventListener('click', editSearch);
+$('#new-search').addEventListener('click', () => {
+  searchController?.abort();
+  editSearch();
+});
 $('#view-catch').addEventListener('click', () => {
   if (page() !== 'ocean') location.hash = 'ocean';
   $('#results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
