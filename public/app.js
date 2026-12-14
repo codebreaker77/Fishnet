@@ -21,6 +21,7 @@ let currentList = [];
 let returnFocus;
 let checking = false;
 let checkMessage = '';
+let netSelection = '';
 
 function make(tag, className = '', text = '') {
   const element = document.createElement(tag);
@@ -117,6 +118,40 @@ function fishTile(event, collection, logbook = false) {
   return tile;
 }
 
+function renderNet(items, focus = false) {
+  const net = $('#net-catch');
+  net.hidden = !items.length;
+  if (net.hidden) return;
+  const index = Math.max(0, items.findIndex(event => event.id === netSelection));
+  const current = items[index];
+  netSelection = current.id;
+  const select = event => {
+    netSelection = event.id;
+    renderNet(items, true);
+  };
+  const prev = button('‹', 'net-arrow', () => select(items[index - 1]));
+  const next = button('›', 'net-arrow', () => select(items[index + 1]));
+  prev.setAttribute('aria-label', 'Previous hackathon');
+  next.setAttribute('aria-label', 'Next hackathon');
+  prev.disabled = index === 0;
+  next.disabled = index === items.length - 1;
+  const label = button(current.title, 'net-title', () => openEvent(current, items));
+  label.title = current.title;
+  $('#net-preview').replaceChildren(make('p', 'net-date', [formatDate(current.start), current.locality].filter(Boolean).join(' · ')),
+    prev, label, next);
+  const offset = Math.floor(index / 6) * 6;
+  $('#net-fish').replaceChildren(...items.slice(offset, offset + 6).map(event => {
+    const sprite = button('', 'net-fish-button', () => select(event));
+    sprite.setAttribute('aria-label', event.title);
+    sprite.setAttribute('aria-pressed', String(event.id === current.id));
+    sprite.append(fish(event));
+    return sprite;
+  }));
+  $('#net-references').replaceChildren(make('span', '', 'References'),
+    ...current.sources.map(source => external(source.name + ' ↗', source.listingUrl || source.url)));
+  if (focus) $('#net-fish [aria-pressed="true"]').focus({ preventScroll: true });
+}
+
 function logbook(items) {
   const scroll = make('section', 'log-scroll');
   scroll.setAttribute('aria-label', 'Saved fish');
@@ -180,6 +215,7 @@ function render() {
   const log = active === 'logbook';
   const base = log ? saved : events;
   const count = items.length;
+  renderNet(active === 'ocean' ? items : []);
   const unit = log ? 'saved hackathon' : 'result';
   $('#view-title').textContent = active[0].toUpperCase() + active.slice(1);
   $('#summary').textContent = base.length || (started && !log) ?
@@ -281,7 +317,7 @@ function renderEvent() {
     info.append(message);
   }
   const evidence = make('details', 'evidence');
-  evidence.append(make('summary', '', 'Sources and ranking'));
+  evidence.append(make('summary', '', 'References and ranking'));
   if (event.eligibilityText) evidence.append(make('p', '', 'Published eligibility — ' + event.eligibilityText));
   if (event.evidence) evidence.append(make('p', '', 'Registration evidence — ' + event.evidence));
   evidence.append(make('p', '', event.ranking));
@@ -400,6 +436,7 @@ form.addEventListener('submit', async submission => {
   searchController = controller;
   started = true;
   events = [];
+  netSelection = '';
   statuses = new Map();
   notice = 'Casting the net…';
   summary = '';

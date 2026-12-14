@@ -46,6 +46,11 @@
             <label>Team size<input name="team" type="number" min="1" max="20" placeholder="Optional"></label>
           </div>
         </form>
+        <div class="net-catch" id="net-catch" hidden>
+          <div class="net-preview" id="net-preview"></div>
+          <div class="net-fish" id="net-fish" aria-label="Fish in the net"></div>
+          <div class="net-references" id="net-references" aria-label="Event references"></div>
+        </div>
         <div class="cast-status" id="cast-status" hidden>
           <strong id="cast-title">Casting the net…</strong><span id="cast-location"></span>
           <button id="view-catch" class="secondary" type="button" hidden>View results</button>
@@ -57,12 +62,6 @@
           <button id="new-search" class="secondary" type="button" hidden>Edit search</button>
         </div>
         <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
-        <section id="coverage" class="coverage" aria-label="Source coverage" hidden>
-          <div class="coverage-heading"><strong>Source coverage</strong><button id="cancel" class="secondary" type="button" hidden>Stop search</button></div>
-          <div id="source-list" class="source-list"></div>
-          <p id="coverage-note"></p>
-          <p class="geo-credit">Location data by <a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</a>.</p>
-        </section>
         <div id="tools" class="tools" hidden>
           <label>Registration<select id="status-filter"><option value="">All statuses</option><option>Open</option><option>Unverified</option><option>Closed</option><option>Cancelled</option></select></label>
           <label>Mode<select id="mode-filter"><option value="">All modes</option><option>Hybrid</option><option>On-site</option></select></label>
@@ -72,6 +71,12 @@
           </div>
         </div>
         <div id="view"></div>
+        <section id="coverage" class="coverage" aria-label="Source coverage" hidden>
+          <div class="coverage-heading"><strong>Source coverage</strong><button id="cancel" class="secondary" type="button" hidden>Stop search</button></div>
+          <div id="source-list" class="source-list"></div>
+          <p id="coverage-note"></p>
+          <p class="geo-credit">Location data by <a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</a>.</p>
+        </section>
       </section>
     </main>
     <dialog id="event-dialog" aria-labelledby="event-title">
