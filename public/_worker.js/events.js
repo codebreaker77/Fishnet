@@ -126,7 +126,7 @@ export function toEvent(raw, source, input, now = new Date()) {
       result.eligibility, status === 'Open' && remaining !== null ? remaining + ' days to apply' : status,
       effort ? 'Lower participation effort' : '', prize && !/^not stated$/i.test(prize) ? 'Prize listed' : ''].filter(Boolean).join(' · '),
     eventUrl, registrationUrl, evidence: text(raw.registrationEvidence, 280),
-    sources: [{ name: source.name, url: eventUrl }], checkedAt: now.toISOString()
+    sources: [{ name: source.name, url: eventUrl, listingUrl: publicUrl(raw.sourceUrl) || eventUrl }], checkedAt: now.toISOString()
   };
 }
 

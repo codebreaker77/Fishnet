@@ -138,7 +138,7 @@ function row(event, items) {
   const article = make('article', 'list-row');
   const details = make('div');
   details.append(make('h3', '', event.title), make('p', '', [formatDate(event.start),
-    event.mode || 'Mode not stated', Number.isFinite(event.distanceKm) ? event.distanceKm + ' km away' : '',
+    event.mode || 'Mode not stated', event.locality,
     status(event), event.eligibility].filter(Boolean).join(' · ')));
   const open = button('Details', 'secondary', () => openEvent(event, items));
   open.setAttribute('aria-label', 'Details for ' + event.title);
@@ -257,7 +257,6 @@ function renderEvent() {
     Dates: [formatDate(event.start), event.end && event.end !== event.start ? formatDate(event.end) : ''].filter(Boolean).join(' – '),
     'Apply by': formatDate(event.deadline), Organiser: event.organiser, Mode: event.mode,
     Location: [...new Set([event.venue, event.locality, event.region].filter(Boolean))].join(', '),
-    'Approximate distance': Number.isFinite(event.distanceKm) ? event.distanceKm + ' km' : '',
     'Team size': event.teamSize, Fee: event.fee, Prizes: event.prize, Themes: event.tags?.join(', '), 'Last checked': lastChecked(event.checkedAt)
   };
   for (const [label, value] of Object.entries(values)) {
@@ -268,8 +267,8 @@ function renderEvent() {
   info.append(fields);
   const actions = make('div', 'event-actions');
   actions.append(external('Open event page ↗', event.eventUrl, 'primary'));
-  if (event.registrationUrl && event.registrationUrl !== event.eventUrl && selectedStatus === 'Open')
-    actions.append(external('Registration ↗', event.registrationUrl, 'secondary'));
+  if (event.registrationUrl && event.registrationUrl !== event.eventUrl && ['Open', 'Unverified'].includes(selectedStatus))
+    actions.append(external(selectedStatus === 'Open' ? 'Registration ↗' : 'Check registration ↗', event.registrationUrl, 'secondary'));
   if (event.registrationUrl && event.ticket) {
     const refresh = button(checking ? 'Checking…' : 'Recheck registration', 'secondary', checkRegistration);
     refresh.disabled = checking;
@@ -361,11 +360,6 @@ function preferences() {
   return Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
 }
 
-function profileCaption(values) {
-  $('#profile-caption').textContent = ['Within ' + values.radius + ' km', 'Next ' + (values.days || '60') + ' days',
-    values.mode, values.interest].filter(Boolean).join(' · ');
-}
-
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 function editSearch() {
@@ -402,7 +396,6 @@ form.addEventListener('submit', async submission => {
     field.reportValidity();
     return;
   }
-  profileCaption(input);
   const controller = new AbortController();
   searchController = controller;
   started = true;
@@ -435,7 +428,7 @@ form.addEventListener('submit', async submission => {
     for await (const message of stream(response.body)) {
       if (message.type === 'start') {
         statuses = new Map(message.sources.map(name => [name, { state: 'Queued' }]));
-        searchArea = message.location ? 'Within ' + message.radius + ' km of ' + message.location : input.location;
+        searchArea = message.location || input.location;
         $('#cast-location').textContent = searchArea;
       }
       if (message.type === 'source') {
@@ -489,7 +482,6 @@ $('#filters-button').addEventListener('click', () => {
   filters.hidden = !filters.hidden;
   $('#filters-button').setAttribute('aria-expanded', String(!filters.hidden));
 });
-form.addEventListener('input', () => profileCaption(preferences()));
 $('#location').addEventListener('input', event => event.target.setCustomValidity(''));
 form.addEventListener('invalid', event => {
   if (event.target.closest('#filters') && $('#filters').hidden) $('#filters-button').click();

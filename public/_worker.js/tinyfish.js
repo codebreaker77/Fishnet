@@ -51,10 +51,14 @@ export async function discover(key, source, terms, signal, period = '') {
     try {
       const target = new URL(url);
       return target.protocol === 'https:' &&
-        (target.hostname === source.domain || target.hostname.endsWith('.' + source.domain));
+        (target.hostname === source.domain || target.hostname.endsWith('.' + source.domain) || target.hostname === source.alias);
     } catch {
       return false;
     }
+  }).map(url => {
+    const target = new URL(url);
+    if (target.hostname === source.alias) target.hostname = source.domain;
+    return target.href;
   }).slice(0, 4);
 }
 

@@ -76,9 +76,10 @@ test('structured event fallback uses published local event facts without declari
     location: { name: 'College Lab', address: { addressLocality: 'Vellore', addressRegion: 'Tamil Nadu' } },
     offers: { url: signup }
   };
-  const html = '<script type="application/ld+json">' + JSON.stringify({ '@graph': [
-    event, { ...event, name: 'Online Coding Hackathon', location: { '@type': 'VirtualLocation' } }
-  ] }) + '</script>';
+  const html = '<script type="application/ld+json">' + JSON.stringify({ '@graph': [{
+    '@type': 'ItemList', itemListElement: [{ item: event },
+      { item: { ...event, name: 'Online Coding Hackathon', location: { '@type': 'VirtualLocation' } } }]
+  }] }) + '</script>';
   const [row, online] = structuredEvents(html, raw.eventUrl);
   assert.equal(online, undefined);
   assert.equal(row.locality, 'Vellore');
@@ -111,28 +112,32 @@ test('deployment worker serves static assets and maps API routes independently',
   assert.equal((await worker.fetch(searchRequest, env)).status, 503);
 });
 
-test('search streams all six source outcomes and signs a discovered registration for rechecking', async t => {
+test('search reads city listings without waiting for TinyAgent and signs registrations for rechecking', async t => {
   const day = dateInIndia(new Date(Date.now() + 86400000).toISOString());
   const found = { ...raw, start: day, end: day, deadline: day, eventUrl: 'https://devfolio.co/example',
     locality: 'Vellore', region: 'Tamil Nadu', mode: 'On-site' };
   const accesses = [];
-  t.mock.method(globalThis, 'fetch', async (address, options) => {
+  t.mock.method(globalThis, 'fetch', async address => {
     const url = new URL(address);
     if (url.hostname === 'geocoding-api.open-meteo.com') {
       return Response.json({ results: [{ name: 'Vellore', admin1: 'Tamil Nadu', country: 'India',
         country_code: 'IN', latitude: 12.92, longitude: 79.13 }] });
     }
-    if (url.hostname === 'api.search.tinyfish.ai') return Response.json({ results: [] });
+    if (url.hostname === 'api.search.tinyfish.ai') {
+      accesses.push(url.searchParams.get('query'));
+      return Response.json({ results: url.searchParams.get('query').startsWith('site:devfolio.co') ?
+        [{ url: found.eventUrl }] : [] });
+    }
     if (url.hostname === 'api.fetch.tinyfish.ai') {
       return Response.json({ results: [{ title: found.title, text: 'Registration is closed', final_url: signup }] });
     }
-    const input = JSON.parse(options.body);
-    assert.equal(input.agent_config, undefined);
-    accesses.push(input.url);
-    const events = input.url === 'https://devfolio.co/hackathons' ? [found] : [];
-    return new Response('data: ' + JSON.stringify({
-      type: 'COMPLETE', status: 'COMPLETED', resultJson: { coverage: 'read', events }
-    }) + '\n\n');
+    assert.notEqual(url.hostname, 'agent.tinyfish.ai');
+    if (url.href !== found.eventUrl) return new Response(null, { status: 404 });
+    return new Response('<script type="application/ld+json">' + JSON.stringify({
+      '@type': 'Event', name: found.title, startDate: day, url: found.eventUrl,
+      location: { address: { addressLocality: 'Vellore', addressRegion: 'Tamil Nadu' } },
+      offers: { url: signup }
+    }) + '</script>', { headers: { 'Content-Type': 'text/html' } });
   });
   const env = { TINYFISH_API_KEY: 'test-only' };
   const request = (route, data) => new Request('https://fishnet.example.com/api/' + route, {
@@ -145,7 +150,7 @@ test('search streams all six source outcomes and signs a discovered registration
   assert.equal(messages.filter(item => item.type === 'source' && item.state === 'Checked').length, 6);
   assert.equal(messages.at(-1).count, 1);
   const [event] = messages.find(item => item.type === 'results' && item.events.length).events;
-  assert.equal(event.status, 'Open');
+  assert.equal(event.status, 'Unverified');
   assert.ok(event.ticket);
   const refresh = await recheck({ request: request('recheck', event), env });
   assert.equal((await refresh.json()).status, 'Closed');

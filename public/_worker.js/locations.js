@@ -1,6 +1,8 @@
 const endpoint = 'https://geocoding-api.open-meteo.com/v1/search';
 const normalize = value => String(value ?? '').normalize('NFKD').replace(/\p{Diacritic}/gu, '')
   .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const aliases = { bangalore: 'bengaluru', bombay: 'mumbai', madras: 'chennai', calcutta: 'kolkata' };
+const cityKey = value => aliases[normalize(value)] || normalize(value);
 
 export async function findPlace(query, signal, countryCode = '') {
   const url = new URL(endpoint);
@@ -37,19 +39,20 @@ export function locateEvents(origin, radius, signal) {
   const lookups = new Map();
   return async event => {
     if (!event.locality || event.mode === 'Online') return null;
-    const city = normalize(event.locality);
+    const city = cityKey(event.locality);
     const region = normalize(event.region);
-    const samePlace = city === normalize(origin.name) &&
-      (!region || region === normalize(origin.region) || region === normalize(origin.country));
+    const samePlace = city === cityKey(origin.name) &&
+      (!region || region.length === 2 || region === normalize(origin.region) || region === normalize(origin.country));
     let location = origin;
     if (!samePlace) {
       const query = [event.locality, event.region || origin.region].filter(Boolean).join(', ');
       if (!lookups.has(query)) {
+        if (lookups.size >= 12) return null;
         lookups.set(query, findPlace(query, AbortSignal.any([signal, AbortSignal.timeout(5000)]), origin.code)
           .catch(() => null));
       }
       location = await lookups.get(query);
-      if (!location || normalize(location.name) !== city) return null;
+      if (!location || cityKey(location.name) !== city) return null;
     }
     const distance = distanceKm(origin, location);
     return distance <= radius ? { ...event, distanceKm: Math.round(distance), locality: location.name } : null;

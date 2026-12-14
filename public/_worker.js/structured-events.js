@@ -5,6 +5,8 @@ function* structuredItems(data) {
     yield data;
     if (data['@graph']) yield* structuredItems(data['@graph']);
     if (data.mainEntity) yield* structuredItems(data.mainEntity);
+    if (data.itemListElement) yield* structuredItems(data.itemListElement);
+    if (data.item && typeof data.item === 'object') yield* structuredItems(data.item);
   }
 }
 
@@ -20,33 +22,39 @@ export function structuredEvents(html, url) {
           typeof item.name !== 'string' || typeof item.startDate !== 'string') continue;
       const place = [item.location].flat().find(location => location?.address?.addressLocality);
       if (!place) continue;
+      const attendance = String(item.eventAttendanceMode ?? '');
+      if (attendance.endsWith('OnlineEventAttendanceMode')) continue;
       const description = typeof item.description === 'string' ? item.description.replace(/<[^>]*>/g, ' ').trim() : '';
-      if (!/hackathon|hackfest|developer|programming|coding|\btech\b|technolog|software|robotics|developer|cyber|\bai\b/i
-        .test(item.name + ' ' + description)) continue;
+      const themes = Array.isArray(item.keywords) ? item.keywords : String(item.keywords ?? '').split(',').map(word => word.trim()).filter(Boolean);
+      if (!/hackathon|hackfest|developer|programming|coding|\btech\b|technolog|software|robotics|cyber|\bai\b|build day|buildathon/i
+        .test([item.name, description, ...themes, ...kinds].join(' '))) continue;
       const eventStatus = String(item.eventStatus ?? '');
       const cancelled = eventStatus.endsWith('EventCancelled');
       const postponed = eventStatus.endsWith('EventPostponed');
       const offer = [item.offers].flat().find(value => value?.url);
+      const closed = String(offer?.availability ?? '').endsWith('SoldOut');
       events.push({
-        title: item.name, description, organiser: item.organizer?.name, start: item.startDate,
-        end: item.endDate, eventUrl: url, locality: place.address.addressLocality,
-        region: place.address.addressRegion, venue: place.name, registrationUrl: offer?.url,
-        mode: String(item.eventAttendanceMode ?? '').endsWith('MixedEventAttendanceMode') ? 'Hybrid' : 'On-site',
-        registrationStatus: cancelled ? 'cancelled' : postponed ? 'postponed' : 'unverified',
-        registrationEvidence: cancelled ? 'The event page marks this event as cancelled.' : ''
+        title: item.name, description, organiser: item.organizer?.name, start: item.startDate, themes,
+        end: item.endDate, eventUrl: item.url || url, sourceUrl: url, locality: place.address.addressLocality,
+        region: place.address.addressRegion, venue: place.name, registrationUrl: offer?.url || item.url,
+        deadline: offer?.validThrough,
+        mode: attendance.endsWith('MixedEventAttendanceMode') ? 'Hybrid' : 'On-site',
+        registrationStatus: cancelled ? 'cancelled' : postponed ? 'postponed' : closed ? 'closed' : 'unverified',
+        registrationEvidence: cancelled ? 'The listing marks this event as cancelled.' :
+          closed ? 'The listing marks registration as sold out.' : ''
       });
     }
   }
   return events;
 }
 
-export async function readStructuredEvents(urls, signal) {
+export async function readStructuredPages(urls, signal) {
   const results = await Promise.allSettled(urls.map(async url => {
     const response = await fetch(url, {
       redirect: 'error', headers: { Accept: 'text/html' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(5500)])
     });
-    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) return [];
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) return null;
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let html = '';
     try {
@@ -54,7 +62,6 @@ export async function readStructuredEvents(urls, signal) {
         const chunk = await reader.read();
         if (chunk.done) break;
         html += chunk.value;
-        if (/<\/head>/i.test(html) && html.includes('ld+json')) break;
       }
     } finally {
       await reader.cancel().catch(() => {});
@@ -62,5 +69,6 @@ export async function readStructuredEvents(urls, signal) {
     }
     return structuredEvents(html, url);
   }));
-  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  const pages = results.filter(result => result.status === 'fulfilled' && result.value !== null);
+  return { rows: pages.flatMap(page => page.value), pagesRead: pages.length };
 }
