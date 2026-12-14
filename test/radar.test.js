@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { dateInIndia, mergeEvents, registration, searchInput, toEvent } from '../server/events.js';
+import { search, recheck } from '../server/api.js';
+import { readEvents } from '../server/tinyfish.js';
+import { csv, ics } from '../public/exports.js';
+
+const now = new Date('2030-04-01T00:00:00Z');
+const input = { interest: 'AI', institution: 'VIT Vellore', year: 2, team: 3, days: 60 };
+const signup = 'https://events.example.com/apply';
+const source = { name: 'Source A' };
+const raw = {
+  title: 'AI Build Week', organiser: 'Campus Tech', eventUrl: 'https://listings.example.com/event',
+  start: '2030-04-19T23:50:00Z', end: '2030-04-21', deadline: '2030-04-12', themes: ['AI'],
+  registrationUrl: signup, checkedUrl: signup, registrationStatus: 'open', registrationEvidence: 'Register now',
+  eligibilityText: 'Open to undergraduate students in year 2. Teams of 2 to 4.',
+  rules: { years: [2], minTeam: 2, maxTeam: 4 }
+};
+
+test('normalizes dates and gates open status on matching runtime evidence', () => {
+  assert.equal(dateInIndia(raw.start), '2030-04-20');
+  assert.equal(dateInIndia('2030-02-30'), '');
+  assert.equal(registration(raw, signup, '2030-04-12', '', '2030-04-01'), 'Open');
+  assert.equal(registration({ ...raw, checkedUrl: '' }, signup, '', '', '2030-04-01'), 'Unverified');
+  assert.equal(registration({ ...raw, registrationEvidence: 'Registration closed' }, signup, '', '', '2030-04-01'), 'Unverified');
+  assert.equal(registration(raw, signup, '2030-03-30', '', '2030-04-01'), 'Closed');
+});
+
+test('ranks a matching profile higher and preserves sources for merged events', () => {
+  const first = toEvent(raw, source, input, now);
+  const second = toEvent({ ...raw, eventUrl: 'https://other.example.com/event' },
+    { name: 'Source B' }, { ...input, year: 1, interest: 'design' }, now);
+  assert.equal(first.eligibility, 'Eligible');
+  assert.equal(second.eligibility, 'Not eligible');
+  assert.ok(first.score > second.score);
+  assert.equal(mergeEvents([first], [second])[0].sources.length, 2);
+  assert.equal(mergeEvents([first], [{ ...second, status: 'Closed' }])[0].status, 'Unverified');
+  assert.equal(searchInput({ ...input, days: 'Infinity' }), null);
+});
+
+test('SSE reader handles chunked and multiline payloads', async () => {
+  const parts = ['data: {"type":\r\n', 'data: "COMPLETE"}\r\n\r\n'];
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+      controller.close();
+    }
+  });
+  const seen = [];
+  for await (const item of readEvents(stream, true)) seen.push(item);
+  assert.deepEqual(seen, [{ type: 'COMPLETE' }]);
+});
+
+test('search without a key returns a real setup error and recheck rejects unsigned URLs', async () => {
+  const request = (route, data) => new Request('https://fishnet.example.com/api/' + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+  });
+  assert.equal((await search({ request: request('search', input), env: {} })).status, 503);
+  assert.equal((await recheck({ request: request('recheck', { registrationUrl: signup, title: 'Event' }),
+    env: { TINYFISH_API_KEY: 'test-only' } })).status, 400);
+});
+
+test('search streams all six source outcomes and signs a discovered registration for rechecking', async t => {
+  const day = dateInIndia(new Date(Date.now() + 86400000).toISOString());
+  const found = { ...raw, start: day, end: day, deadline: day, eventUrl: 'https://devfolio.co/example' };
+  const accesses = [];
+  t.mock.method(globalThis, 'fetch', async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'api.search.tinyfish.ai') return Response.json({ results: [] });
+    if (url.hostname === 'api.fetch.tinyfish.ai') {
+      return Response.json({ results: [{ title: found.title, text: 'Registration is closed', final_url: signup }] });
+    }
+    const input = JSON.parse(options.body);
+    accesses.push(input.url);
+    const events = input.url === 'https://devfolio.co/hackathons' ? [found] : [];
+    return new Response('data: ' + JSON.stringify({
+      type: 'COMPLETE', status: 'COMPLETED', resultJson: { coverage: 'read', events }
+    }) + '\n\n');
+  });
+  const env = { TINYFISH_API_KEY: 'test-only' };
+  const request = (route, data) => new Request('https://fishnet.example.com/api/' + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+  });
+  const result = await search({ request: request('search', input), env });
+  const messages = [];
+  for await (const message of readEvents(result.body)) messages.push(message);
+  assert.equal(accesses.length, 6);
+  assert.equal(messages.filter(item => item.type === 'source' && item.state === 'Checked').length, 6);
+  assert.equal(messages.at(-1).count, 1);
+  const [event] = messages.find(item => item.type === 'results' && item.events.length).events;
+  assert.equal(event.status, 'Open');
+  assert.ok(event.ticket);
+  const refresh = await recheck({ request: request('recheck', event), env });
+  assert.equal((await refresh.json()).status, 'Closed');
+});
+
+test('exports neutralize formulas and write an exclusive all-day calendar end', () => {
+  const event = toEvent({ ...raw, title: '=unsafe' }, source, input, now);
+  assert.ok(csv([event]).includes('"\'=unsafe"'));
+  assert.ok(ics([event], now).includes('DTEND;VALUE=DATE:20300422'));
+});

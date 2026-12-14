@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111a2c">
+    <meta name="description" content="Find live hackathons and tech events, check eligibility, and save your favorites in the Fishnet Logbook.">
+    <title>Fishnet | Hackathon Radar</title>
+    <link rel="icon" href="/assets/fish.webp">
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="wordmark" href="#ocean" aria-label="Fishnet home"><img src="/assets/fish.webp" alt="">FISH<span>NET</span></a>
+      <nav aria-label="Views">
+        <a href="#ocean" aria-current="page">Ocean</a><a href="#list">List</a>
+        <a href="#calendar">Calendar</a><a href="#logbook">Logbook</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-art" aria-hidden="true">
+          <img src="/assets/fisher.webp" alt="" class="fisher">
+          <div class="net"><div></div></div>
+          <div class="splash"></div>
+        </div>
+        <form id="search" class="search" autocomplete="off">
+          <h1 id="hero-title">Find your next <em>hackathon</em></h1>
+          <label class="sr-only" for="interest">Search by interest</label>
+          <input id="interest" name="interest" placeholder="Try AI, web development, or design" required maxlength="160">
+          <div class="search-actions">
+            <button class="primary" type="submit">Find Fishes</button>
+            <button class="secondary" id="filters-button" type="button" aria-controls="filters" aria-expanded="false">Filters</button>
+          </div>
+          <div id="filters" class="filter-grid" hidden>
+            <label>Institution<input name="institution" value="VIT Vellore" required maxlength="120"></label>
+            <label>Study year<input name="year" type="number" min="1" max="8" value="1" required></label>
+            <label>Team size<input name="team" type="number" min="1" max="20" value="1" required></label>
+            <label>Next days<input name="days" type="number" min="1" max="120" value="60" required></label>
+            <label>Mode<select name="mode"><option value="">Any mode</option><option>Online</option><option>Hybrid</option><option>On-site</option></select></label>
+            <label>Region<input name="region" placeholder="Anywhere" maxlength="80"></label>
+          </div>
+          <p class="profile" id="profile-caption">VIT Vellore · Year 1 · Solo · Next 60 days</p>
+        </form>
+      </section>
+      <section id="results" class="results" aria-labelledby="view-title">
+        <div class="view-header">
+          <div><h2 id="view-title">Ocean</h2><p id="summary"></p></div>
+          <button id="new-search" class="secondary" type="button" hidden>Edit search</button>
+        </div>
+        <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+        <section id="coverage" class="coverage" aria-label="Source coverage" hidden>
+          <div class="coverage-heading"><strong>Source coverage</strong><button id="cancel" class="secondary" type="button" hidden>Stop search</button></div>
+          <div id="source-list" class="source-list"></div>
+          <p id="coverage-note"></p>
+        </section>
+        <div id="tools" class="tools" hidden>
+          <label>Registration<select id="status-filter"><option value="">All statuses</option><option>Open</option><option>Unverified</option><option>Closed</option><option>Cancelled</option></select></label>
+          <label>Mode<select id="mode-filter"><option value="">All modes</option><option>Online</option><option>Hybrid</option><option>On-site</option></select></label>
+          <div class="export-actions" aria-label="Export or share results">
+            <button data-export="csv" type="button">CSV</button><button data-export="json" type="button">JSON</button>
+            <button data-export="ics" type="button">Calendar file</button><button data-export="digest" type="button">Copy digest</button>
+          </div>
+        </div>
+        <div id="view"></div>
+      </section>
+    </main>
+    <dialog id="event-dialog" aria-labelledby="event-title">
+      <div id="event-content"></div>
+    </dialog>
+  </body>
+</html>
