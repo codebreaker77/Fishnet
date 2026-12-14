@@ -2,6 +2,7 @@ import { sources } from './sources.js';
 import { discover, readRegistrationPage, runAgent } from './tinyfish.js';
 import { dateInIndia, mergeEvents, publicUrl, registration, searchInput, toEvent } from './events.js';
 import { findPlace, locateEvents } from './locations.js';
+import { readStructuredEvents } from './structured-events.js';
 
 const encoder = new TextEncoder();
 const statuses = ['open', 'closed', 'cancelled', 'postponed', 'unverified'];
@@ -91,13 +92,22 @@ function equalSignature(expected, given) {
   return differences === 0;
 }
 
-async function searchSource(source, input, origin, key, signal) {
-  const hints = await discover(key, source, [origin.name, origin.region, input.interest].filter(Boolean).join(' '),
-    AbortSignal.any([signal, AbortSignal.timeout(8000)])).catch(() => []);
-  const today = dateInIndia(new Date().toISOString());
-  const end = dateInIndia(new Date(Date.now() + input.days * 86400000).toISOString());
+async function searchSource(source, input, origin, key, signal, publishStructured) {
+  const startTime = new Date();
+  const endTime = new Date(+startTime + input.days * 86400000);
+  const month = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' });
+  const monthIncrement = 28 * 86400000;
+  const months = new Set();
+  for (let date = +startTime; date < +endTime; date += monthIncrement) months.add(month.format(new Date(date)));
+  months.add(month.format(endTime));
+  const period = [...months].map(label => '"' + label + '"').join(' OR ');
+  const hints = (await discover(key, source, [origin.name, origin.region, input.interest].filter(Boolean).join(' '),
+    AbortSignal.any([signal, AbortSignal.timeout(8000)]), period).catch(() => [])).map(publicUrl).filter(Boolean);
+  const structured = readStructuredEvents(hints, signal).then(publishStructured).catch(() => {});
+  const today = dateInIndia(startTime.toISOString());
+  const end = dateInIndia(endTime.toISOString());
   const goal = readOnly + ' Find upcoming hackathons and tech events from the source ' + source.name +
-    '. Read its upcoming listings using available filters and pagination. Candidate public URLs from search: ' +
+    '. Open the candidate event URLs first and inspect at most two pages of source listings if needed. Candidate public URLs from search: ' +
     JSON.stringify(hints) + '. The window is ' + today + ' through ' + end +
     ' inclusive in Asia/Kolkata. Discover events with a physical component within about ' + input.radius +
     ' kilometers of ' + JSON.stringify(origin.label) + '. Search the surrounding cities and towns as well as the named city. ' +
@@ -108,10 +118,10 @@ async function searchSource(source, input, origin, key, signal) {
     'Provide ISO dates in Indian Standard Time. Keep start date, end date, and deadline separate. ' +
     'Quote published eligibility and extract explicit allowed institutions, numbered study years, min/max team size, or other restrictions. ' +
     'Event URL must be the public event detail page on this source. ' + verifyGoal +
-    ' Return up to twelve sourced events, using partial coverage if more listings could not all be inspected. ' +
+    ' Return up to eight sourced events, using partial coverage if more listings could not all be inspected. ' +
     'Report blocked if you could not read the listings. Return empty events when none are found.';
   const result = await runAgent(key, source.url, goal, resultSchema,
-    AbortSignal.any([signal, AbortSignal.timeout(105000)]));
+    AbortSignal.any([signal, AbortSignal.timeout(105000)])).finally(() => structured);
   if (!Array.isArray(result.events) || !['read', 'partial', 'blocked'].includes(result.coverage)) {
     throw new Error('TinyFish returned an incomplete source report.');
   }
@@ -121,7 +131,7 @@ async function searchSource(source, input, origin, key, signal) {
     if (!event) return false;
     const domain = new URL(event.eventUrl).hostname;
     return acceptedDomains.some(value => domain === value || domain.endsWith('.' + value));
-  }).slice(0, 12);
+  }).slice(0, 8);
   return { rows, coverage: result.coverage };
 }
 
@@ -170,29 +180,40 @@ export async function search({ request, env }) {
           while (!signal.aborted && next < sources.length) {
             const source = sources[next++];
             send({ type: 'source', name: source.name, state: 'Searching' });
-            let result;
-            try {
-              result = await searchSource(source, input, origin, key, signal);
+            const prepared = async rows => {
               const found = [];
-              for (const candidate of result.rows) {
+              for (const candidate of rows) {
                 if (signal.aborted) break;
                 const nearby = await locate(candidate);
                 if (nearby) found.push(nearby);
               }
-              result.excluded = result.rows.length - found.length;
-              result.rows = found;
-              await Promise.all(result.rows.map(async event => {
+              await Promise.all(found.map(async event => {
                 if (event.registrationUrl) event.ticket = await ticket(key, event);
               }));
+              return found;
+            };
+            let early = [];
+            let result;
+            try {
+              result = await searchSource(source, input, origin, key, signal, async items => {
+                early = await prepared(items.map(item => toEvent(item, source, input)).filter(Boolean));
+                if (!early.length) return;
+                events = mergeEvents(events, early);
+                send({ type: 'results', events });
+              });
+              const found = await prepared(result.rows);
+              result.excluded = result.rows.length - found.length;
+              result.rows = found;
             } catch (error) {
               const message = error.name === 'TimeoutError' ? 'Source check timed out.' :
                 String(error.message || '').startsWith('TinyFish') ? error.message : 'The source could not be checked.';
-              send({ type: 'source', name: source.name, state: 'Unavailable', detail: message });
+              send({ type: 'source', name: source.name, state: early.length ? 'Partially checked' : 'Unavailable',
+                count: early.length, detail: message });
               continue;
             }
             events = mergeEvents(events, result.rows);
             send({ type: 'source', name: source.name, state: { read: 'Checked', partial: 'Partially checked', blocked: 'Blocked' }[result.coverage],
-              count: result.rows.length, detail: result.excluded ?
+              count: events.filter(event => event.sources.some(item => item.name === source.name)).length, detail: result.excluded ?
                 result.excluded + ' outside radius or location unconfirmed' : '' });
             send({ type: 'results', events });
           }

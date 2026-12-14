@@ -5,6 +5,7 @@ import { search, recheck } from '../public/_worker.js/api.js';
 import { readEvents } from '../public/_worker.js/tinyfish.js';
 import { distanceKm, locateEvents } from '../public/_worker.js/locations.js';
 import worker from '../public/_worker.js/index.js';
+import { structuredEvents } from '../public/_worker.js/structured-events.js';
 import { csv, ics } from '../public/exports.js';
 
 const now = new Date('2030-04-01T00:00:00Z');
@@ -67,6 +68,23 @@ test('SSE reader handles chunked and multiline payloads', async () => {
   const seen = [];
   for await (const item of readEvents(stream, true)) seen.push(item);
   assert.deepEqual(seen, [{ type: 'COMPLETE' }]);
+});
+
+test('structured event fallback uses published local event facts without declaring registration open', () => {
+  const event = {
+    '@type': 'Event', name: 'Campus Coding Hackathon', startDate: '2030-04-20',
+    location: { name: 'College Lab', address: { addressLocality: 'Vellore', addressRegion: 'Tamil Nadu' } },
+    offers: { url: signup }
+  };
+  const html = '<script type="application/ld+json">' + JSON.stringify({ '@graph': [
+    event, { ...event, name: 'Online Coding Hackathon', location: { '@type': 'VirtualLocation' } }
+  ] }) + '</script>';
+  const [row, online] = structuredEvents(html, raw.eventUrl);
+  assert.equal(online, undefined);
+  assert.equal(row.locality, 'Vellore');
+  const found = toEvent(row, source, input, now);
+  assert.equal(found.status, 'Unverified');
+  assert.equal(found.registrationUrl, signup);
 });
 
 test('search without a key returns a real setup error and recheck rejects unsigned URLs', async () => {

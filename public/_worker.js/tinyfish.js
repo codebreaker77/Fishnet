@@ -38,9 +38,10 @@ function httpError(status) {
   return 'TinyFish responded with HTTP ' + status + '.';
 }
 
-export async function discover(key, source, terms, signal) {
+export async function discover(key, source, terms, signal, period = '') {
   const endpoint = new URL(tinySearch);
-  endpoint.searchParams.set('query', 'site:' + source.domain + ' upcoming hackathons and student tech events ' + terms);
+  endpoint.searchParams.set('query', 'site:' + source.domain + ' (hackathon OR "tech workshop" OR "coding competition") ' +
+    terms + (period ? ' (' + period + ')' : ' upcoming'));
   const response = await fetch(endpoint, { signal, headers: { 'X-API-Key': key } });
   if (!response.ok) throw new Error(httpError(response.status));
   const payload = await response.json();

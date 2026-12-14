@@ -453,8 +453,10 @@ form.addEventListener('submit', async submission => {
       if (message.type === 'done') {
         complete = true;
         const limited = [...statuses.values()].some(source => source.state !== 'Checked');
-        notice = events.length ? 'Search complete.' : 'Search finished without matching events.';
-        $('#cast-title').textContent = events.length ? 'The catch is in' : 'No nearby matches';
+        const unavailable = [...statuses.values()].every(source => ['Unavailable', 'Blocked'].includes(source.state));
+        notice = events.length ? 'Search complete.' : unavailable ?
+          'The sources did not respond. See coverage for the failure details.' : 'Search finished without matching events.';
+        $('#cast-title').textContent = events.length ? 'The catch is in' : unavailable ? 'Sources unavailable' : 'No nearby matches';
         $('#view-catch').hidden = false;
         if (message.count < 15 || message.represented < 3) {
           summary = 'Found ' + message.count + ' distinct events across ' + message.represented + ' sources. ' +
