@@ -7,7 +7,8 @@ import worker from '../public/_worker.js/index.js';
 
 const root = resolve(fileURLToPath(new URL('../public/', import.meta.url)));
 const port = Number(process.env.FISHNET_PORT || 8788);
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', png: 'image/png' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', png: 'image/png',
+  woff2: 'font/woff2' };
 createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'http://' + incoming.headers.host);

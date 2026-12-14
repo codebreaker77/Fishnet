@@ -51,7 +51,7 @@ export function structuredEvents(html, url) {
 export async function readStructuredPages(urls, signal) {
   const results = await Promise.allSettled(urls.map(async url => {
     const response = await fetch(url, {
-      redirect: 'error', headers: { Accept: 'text/html' },
+      redirect: 'manual', headers: { Accept: 'text/html' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(5500)])
     });
     if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) return null;
