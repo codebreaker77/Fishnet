@@ -3,40 +3,34 @@ import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
-import { search, recheck, health } from '../server/api.js';
+import worker from '../public/_worker.js/index.js';
 
 const root = resolve(fileURLToPath(new URL('../public/', import.meta.url)));
 const port = Number(process.env.FISHNET_PORT || 8788);
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', png: 'image/png' };
-const routes = new Map([['/api/search', search], ['/api/recheck', recheck]]);
-
 createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'http://' + incoming.headers.host);
-    if (url.pathname === '/api/health' && incoming.method === 'GET') {
-      const result = health({ env: process.env });
-      outgoing.writeHead(result.status, Object.fromEntries(result.headers)).end(await result.text());
-      return;
-    }
-    const handler = routes.get(url.pathname);
-    if (handler && incoming.method === 'POST') {
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       const abort = new AbortController();
       outgoing.on('close', () => abort.abort());
-      const result = await handler({
-        request: new Request(url, {
-          method: 'POST', headers: incoming.headers, body: Readable.toWeb(incoming), duplex: 'half',
-          signal: abort.signal
-        }),
-        env: process.env
+      const method = incoming.method;
+      const request = new Request(url, {
+        method, headers: incoming.headers, signal: abort.signal,
+        ...(!['GET', 'HEAD'].includes(method) && { body: Readable.toWeb(incoming), duplex: 'half' })
       });
+      const result = await worker.fetch(request, process.env);
       outgoing.writeHead(result.status, Object.fromEntries(result.headers));
       if (result.body) Readable.fromWeb(result.body).on('error', () => outgoing.destroy()).pipe(outgoing);
       else outgoing.end();
       return;
     }
-    const path = resolve(root, '.' + (url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
+    const requested = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+    const path = resolve(root, '.' + requested);
+    const privateWorker = resolve(root, '_worker.js');
     const type = types[path.split('.').pop()];
-    if (!type || !path.startsWith(root + sep)) {
+    if (!type || !path.startsWith(root + sep) ||
+        path.toLowerCase().startsWith(privateWorker.toLowerCase() + sep)) {
       outgoing.writeHead(404).end();
       return;
     }

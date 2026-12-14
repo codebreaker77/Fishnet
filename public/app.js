@@ -383,6 +383,7 @@ async function playCast(controller, location) {
   hero.classList.add('cast-start');
   $('#cast-title').textContent = 'Searching nearby…';
   $('#cast-location').textContent = location;
+  $('#view-catch').hidden = true;
   if (!reduce) await wait(210);
   if (controller.signal.aborted) return;
   hero.classList.add('casting');
@@ -415,14 +416,6 @@ form.addEventListener('submit', async submission => {
   $('#mode-filter').value = '';
   location.hash = 'ocean';
   const animation = playCast(controller, input.location);
-  let movedToResults = false;
-  const revealResults = async () => {
-    if (movedToResults) return;
-    movedToResults = true;
-    await animation;
-    if (page() === 'ocean' && !controller.signal.aborted)
-      $('#results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-  };
   render();
   let complete = false;
   try {
@@ -433,7 +426,11 @@ form.addEventListener('submit', async submission => {
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error(data.error || (response.status === 404 ?
-        'The live search route is missing on this deployment.' : 'Search returned HTTP ' + response.status + '.'));
+        'This deployment is serving the site without its search worker. Check /api/health on the same address.' :
+        'Search returned HTTP ' + response.status + '.'));
+    }
+    if (!response.headers.get('Content-Type')?.includes('application/x-ndjson') || !response.body) {
+      throw new Error('This deployment returned a webpage instead of live results. Check /api/health on the same address.');
     }
     for await (const message of stream(response.body)) {
       if (message.type === 'start') {
@@ -448,14 +445,17 @@ form.addEventListener('submit', async submission => {
       }
       if (message.type === 'results') {
         events = message.events;
-        if (events.length) void revealResults();
+        if (events.length) {
+          $('#cast-title').textContent = events.length + (events.length === 1 ? ' event found' : ' events found');
+          $('#view-catch').hidden = false;
+        }
       }
       if (message.type === 'done') {
         complete = true;
         const limited = [...statuses.values()].some(source => source.state !== 'Checked');
         notice = events.length ? 'Search complete.' : 'Search finished without matching events.';
         $('#cast-title').textContent = events.length ? 'The catch is in' : 'No nearby matches';
-        void revealResults();
+        $('#view-catch').hidden = false;
         if (message.count < 15 || message.represented < 3) {
           summary = 'Found ' + message.count + ' distinct events across ' + message.represented + ' sources. ' +
             (limited ? 'Some sources were unavailable or partially checked. See coverage above.' :
@@ -469,8 +469,12 @@ form.addEventListener('submit', async submission => {
     notice = controller.signal.aborted ? 'Search stopped. Results received so far are still available.' :
       error.message || 'Search could not finish.';
     await animation;
-    editSearch();
-    if (!controller.signal.aborted) $('#feedback').scrollIntoView({ block: 'nearest' });
+    if (!$('.hero').classList.contains('casting') && !$('.hero').classList.contains('has-cast')) editSearch();
+    if (!controller.signal.aborted) {
+      $('#cast-title').textContent = 'Search unavailable';
+      render();
+      $('#feedback').scrollIntoView({ block: 'nearest' });
+    }
   } finally {
     searchController = undefined;
     form.querySelector('[type=submit]').disabled = false;
@@ -490,6 +494,10 @@ form.addEventListener('invalid', event => {
 }, true);
 $('#cancel').addEventListener('click', () => searchController?.abort());
 $('#new-search').addEventListener('click', editSearch);
+$('#view-catch').addEventListener('click', () => {
+  if (page() !== 'ocean') location.hash = 'ocean';
+  $('#results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+});
 $('#status-filter').addEventListener('change', render);
 $('#mode-filter').addEventListener('change', render);
 window.addEventListener('hashchange', () => {

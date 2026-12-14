@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dateInIndia, mergeEvents, registration, searchInput, toEvent } from '../server/events.js';
-import { search, recheck } from '../server/api.js';
-import { readEvents } from '../server/tinyfish.js';
-import { distanceKm, locateEvents } from '../server/locations.js';
+import { dateInIndia, mergeEvents, registration, searchInput, toEvent } from '../public/_worker.js/events.js';
+import { search, recheck } from '../public/_worker.js/api.js';
+import { readEvents } from '../public/_worker.js/tinyfish.js';
+import { distanceKm, locateEvents } from '../public/_worker.js/locations.js';
+import worker from '../public/_worker.js/index.js';
 import { csv, ics } from '../public/exports.js';
 
 const now = new Date('2030-04-01T00:00:00Z');
@@ -77,6 +78,21 @@ test('search without a key returns a real setup error and recheck rejects unsign
     env: { TINYFISH_API_KEY: 'test-only' } })).status, 400);
 });
 
+test('deployment worker serves static assets and maps API routes independently', async () => {
+  const base = 'https://fishnet.example.com';
+  const env = { ASSETS: { fetch: req => new Response(new URL(req.url).pathname) } };
+  const home = await worker.fetch(new Request(base + '/'), env);
+  assert.equal(await home.text(), '/');
+  const health = await worker.fetch(new Request(base + '/api/health'), env);
+  assert.deepEqual(await health.json(), { service: 'fishnet', liveSearchConfigured: false });
+  const getSearch = await worker.fetch(new Request(base + '/api/search'), env);
+  assert.equal(getSearch.status, 405);
+  const searchRequest = new Request(base + '/api/search', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'Vellore' })
+  });
+  assert.equal((await worker.fetch(searchRequest, env)).status, 503);
+});
+
 test('search streams all six source outcomes and signs a discovered registration for rechecking', async t => {
   const day = dateInIndia(new Date(Date.now() + 86400000).toISOString());
   const found = { ...raw, start: day, end: day, deadline: day, eventUrl: 'https://devfolio.co/example',
@@ -93,6 +109,7 @@ test('search streams all six source outcomes and signs a discovered registration
       return Response.json({ results: [{ title: found.title, text: 'Registration is closed', final_url: signup }] });
     }
     const input = JSON.parse(options.body);
+    assert.equal(input.agent_config, undefined);
     accesses.push(input.url);
     const events = input.url === 'https://devfolio.co/hackathons' ? [found] : [];
     return new Response('data: ' + JSON.stringify({

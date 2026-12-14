@@ -76,7 +76,7 @@ export async function runAgent(key, url, goal, outputSchema, signal) {
     signal,
     body: JSON.stringify({
       url, goal, browser_profile: 'lite', use_vault: false, use_profile: false,
-      agent_config: { max_steps: 22, max_duration_seconds: 90 }, output_schema: outputSchema
+      output_schema: outputSchema
     })
   });
   if (!response.ok) throw new Error(httpError(response.status));
