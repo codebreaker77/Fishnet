@@ -14,11 +14,13 @@ npm run build
 
 The local site listens on http://127.0.0.1:8788. The production build copies the static site to `dist`.
 
-## Deploy to Cloudflare Pages
+## Deploy to Cloudflare Workers
 
-Connect this repository, choose `main` as the production branch, set the build command to `npm run build`, and set the output directory to `dist`. The repository root is the project root. The API ships in `_worker.js/` inside the published directory. If the project already publishes `public` directly, that directory also includes the worker. Set `TINYFISH_API_KEY` as an encrypted Pages secret for every environment that needs live search, then redeploy. Configure Cloudflare rate limiting on `/api/search` and `/api/recheck` before sharing the site publicly because each search can run paid TinyAgent tasks.
+The production site is a Cloudflare Worker named `fishnet`. The root `wrangler.toml` deploys the JavaScript search worker and the static site together. For Workers Builds, connect this repository, select `main` and the repository root, and use `npx wrangler deploy` as the deploy command. The Worker serves `public` directly.
 
-After deployment, open the project URL shown in Cloudflare and check `/api/health`. A Fishnet JSON response with `liveSearchConfigured: true` confirms that Pages loaded the worker and the secret binding is present. A working homepage with a 404 or HTML from `/api/health` indicates that the host served only the static files. Confirm the deployment picked up the commit containing `_worker.js/` and used Cloudflare Pages Git integration or Wrangler.
+For manual deployments, run `npx wrangler deploy` from the repository root after signing in to the Cloudflare account that owns `fishnet`. Set `TINYFISH_API_KEY` as an encrypted Worker secret under **Settings → Variables and Secrets**, or with `npx wrangler secret put TINYFISH_API_KEY`. Configure Cloudflare rate limiting on `/api/search` and `/api/recheck` before sharing the site publicly because each search can run paid TinyAgent tasks.
+
+Check `/api/health` after deploying. A Fishnet JSON response with `liveSearchConfigured: true` confirms that the Worker and its secret binding are present. A working homepage with a 404 or HTML from `/api/health` indicates that the deployed Worker is serving static files without the API entrypoint from `wrangler.toml`.
 
 ## Live data
 
