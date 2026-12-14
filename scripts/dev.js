@@ -3,16 +3,21 @@ import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
-import { search, recheck } from '../server/api.js';
+import { search, recheck, health } from '../server/api.js';
 
 const root = resolve(fileURLToPath(new URL('../public/', import.meta.url)));
 const port = Number(process.env.FISHNET_PORT || 8788);
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', png: 'image/png' };
 const routes = new Map([['/api/search', search], ['/api/recheck', recheck]]);
 
 createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'http://' + incoming.headers.host);
+    if (url.pathname === '/api/health' && incoming.method === 'GET') {
+      const result = health({ env: process.env });
+      outgoing.writeHead(result.status, Object.fromEntries(result.headers)).end(await result.text());
+      return;
+    }
     const handler = routes.get(url.pathname);
     if (handler && incoming.method === 'POST') {
       const abort = new AbortController();

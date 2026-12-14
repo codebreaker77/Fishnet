@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import { dateInIndia, mergeEvents, registration, searchInput, toEvent } from '../server/events.js';
 import { search, recheck } from '../server/api.js';
 import { readEvents } from '../server/tinyfish.js';
+import { distanceKm, locateEvents } from '../server/locations.js';
 import { csv, ics } from '../public/exports.js';
 
 const now = new Date('2030-04-01T00:00:00Z');
-const input = { interest: 'AI', institution: 'VIT Vellore', year: 2, team: 3, days: 60 };
+const input = { location: 'Vellore', interest: 'AI', institution: 'VIT Vellore', year: 2, team: 3, days: 60 };
 const signup = 'https://events.example.com/apply';
 const source = { name: 'Source A' };
 const raw = {
@@ -36,6 +37,22 @@ test('ranks a matching profile higher and preserves sources for merged events', 
   assert.equal(mergeEvents([first], [second])[0].sources.length, 2);
   assert.equal(mergeEvents([first], [{ ...second, status: 'Closed' }])[0].status, 'Unverified');
   assert.equal(searchInput({ ...input, days: 'Infinity' }), null);
+  assert.equal(searchInput({ location: 'Vellore' }).radius, 100);
+  assert.equal(toEvent(raw, source, searchInput({ location: 'Vellore' }), now).eligibility, 'Unclear');
+});
+
+test('keeps physical events within the selected radius and shares locality lookups', async t => {
+  const origin = { name: 'Vellore', region: 'Tamil Nadu', code: 'IN', latitude: 12.92, longitude: 79.13 };
+  const katpadi = { name: 'Katpadi', admin1: 'Tamil Nadu', country_code: 'IN', latitude: 12.98, longitude: 79.13 };
+  assert.ok(distanceKm(origin, katpadi) < 10);
+  const lookup = t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [katpadi] }));
+  const locate = locateEvents(origin, 25, new AbortController().signal);
+  assert.equal((await locate({ locality: 'Vellore', region: 'Tamil Nadu', mode: 'On-site' })).distanceKm, 0);
+  assert.equal(await locate({ locality: 'Vellore', mode: 'Online' }), null);
+  const nearby = { locality: 'Katpadi', mode: 'Hybrid' };
+  assert.ok((await locate(nearby)).distanceKm > 0);
+  await locate(nearby);
+  assert.equal(lookup.mock.calls.length, 1);
 });
 
 test('SSE reader handles chunked and multiline payloads', async () => {
@@ -62,10 +79,15 @@ test('search without a key returns a real setup error and recheck rejects unsign
 
 test('search streams all six source outcomes and signs a discovered registration for rechecking', async t => {
   const day = dateInIndia(new Date(Date.now() + 86400000).toISOString());
-  const found = { ...raw, start: day, end: day, deadline: day, eventUrl: 'https://devfolio.co/example' };
+  const found = { ...raw, start: day, end: day, deadline: day, eventUrl: 'https://devfolio.co/example',
+    locality: 'Vellore', region: 'Tamil Nadu', mode: 'On-site' };
   const accesses = [];
   t.mock.method(globalThis, 'fetch', async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'geocoding-api.open-meteo.com') {
+      return Response.json({ results: [{ name: 'Vellore', admin1: 'Tamil Nadu', country: 'India',
+        country_code: 'IN', latitude: 12.92, longitude: 79.13 }] });
+    }
     if (url.hostname === 'api.search.tinyfish.ai') return Response.json({ results: [] });
     if (url.hostname === 'api.fetch.tinyfish.ai') {
       return Response.json({ results: [{ title: found.title, text: 'Registration is closed', final_url: signup }] });

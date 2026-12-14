@@ -32,16 +32,19 @@ export function publicUrl(value) {
 
 export function searchInput(value) {
   if (!value || typeof value !== 'object') return null;
-  const days = Number(value.days);
-  const year = Number(value.year);
-  const team = Number(value.team);
+  const days = Number(value.days || 60);
+  const radius = Number(value.radius || 100);
+  const year = Number(value.year || 0);
+  const team = Number(value.team || 0);
   const interest = text(value.interest, 160);
   const institution = text(value.institution, 120);
-  if (!interest || !institution || !Number.isInteger(days) || days < 1 || days > 120 ||
-      !Number.isInteger(year) || year < 1 || year > 8 ||
-      !Number.isInteger(team) || team < 1 || team > 20) return null;
+  const location = text(value.location, 120);
+  if (location.length < 2 || !Number.isInteger(days) || days < 1 || days > 120 ||
+      ![25, 50, 100, 150, 250].includes(radius) ||
+      !Number.isInteger(year) || year < 0 || year > 8 ||
+      !Number.isInteger(team) || team < 0 || team > 20) return null;
   const mode = ['Online', 'Hybrid', 'On-site'].includes(value.mode) ? value.mode : '';
-  return { interest, institution, days, year, team, mode, region: text(value.region, 80) };
+  return { location, interest, institution, radius, days, year, team, mode };
 }
 
 function eligibility(raw, rules, input) {
@@ -52,14 +55,17 @@ function eligibility(raw, rules, input) {
   const institution = normalize(input.institution);
   const matchesInstitution = institutions.some(value => normalize(value) === institution ||
     (institution.includes('vellore') && /^(vit vellore|vellore institute of technology( vellore)?)$/.test(normalize(value))));
-  if (institutions.length && !matchesInstitution)
+  if (institutions.length && institution && !matchesInstitution)
     return { eligibility: 'Not eligible', reason: 'The event names institutions other than yours.' };
-  if (years.length && !years.includes(input.year))
+  if (years.length && input.year && !years.includes(input.year))
     return { eligibility: 'Not eligible', reason: 'Your study year is outside the published eligibility rules.' };
-  if ((rules.minTeam > 0 && input.team < rules.minTeam) || (rules.maxTeam > 0 && input.team > rules.maxTeam))
+  if (input.team && ((rules.minTeam > 0 && input.team < rules.minTeam) || (rules.maxTeam > 0 && input.team > rules.maxTeam)))
     return { eligibility: 'Not eligible', reason: 'Your team size is outside the published limits.' };
   if (rules.unknownRestriction || /(?:invite.only|women only|gender|age limit|citizenship|residen(?:t|cy))/i.test(requirements))
     return { eligibility: 'Unclear', reason: 'The source lists a requirement that cannot be confirmed from your profile.' };
+  if ((institutions.length && !institution) || (years.length && !input.year) ||
+      ((rules.minTeam > 0 || rules.maxTeam > 0) && !input.team))
+    return { eligibility: 'Unclear', reason: 'Add your student or team details in Filters to check the published restrictions.' };
   if (rules.openToStudents === true || rules.openToAll === true || institutions.length || years.length) {
     return { eligibility: rules.openToAll || institutions.length || years.length ? 'Eligible' : 'Likely eligible',
       reason: 'Your profile matches the student or participation rules stated by the organiser.' };
@@ -98,8 +104,6 @@ export function toEvent(raw, source, input, now = new Date()) {
   const mode = ['Online', 'Hybrid', 'On-site'].includes(raw.mode) ? raw.mode : '';
   const region = text(raw.region, 120);
   if (input.mode && mode && mode !== input.mode) return null;
-  if (input.region && mode === 'On-site' && region &&
-      !normalize(region).includes(normalize(input.region))) return null;
   const tags = Array.isArray(raw.themes) ? raw.themes.map(word => text(word, 50)).filter(Boolean).slice(0, 10) : [];
   const result = eligibility(raw, raw.rules ?? {}, input);
   const vocabulary = words([title, ...tags, text(raw.description)].join(' '));
@@ -114,6 +118,7 @@ export function toEvent(raw, source, input, now = new Date()) {
     (prize && !/^not stated$/i.test(prize) ? 1 : 0) + effort;
   return {
     title, id: eventUrl, organiser: text(raw.organiser, 150), start, end, deadline, remaining, mode, region,
+    locality: text(raw.locality, 100),
     type: text(raw.type, 60) || 'Tech event', venue: text(raw.venue), tags, fee, prize, status, score,
     description: text(raw.description, 700), eligibilityText: text(raw.eligibilityText, 900),
     teamSize: text(raw.teamSize, 100), ...result,
@@ -156,5 +161,6 @@ export function mergeEvents(existing, incoming) {
       output[index].ranking = winner.ranking + ' · Conflicting registration reports';
     }
   }
-  return output.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
+  return output.sort((a, b) => b.score - a.score ||
+    (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) || a.title.localeCompare(b.title));
 }

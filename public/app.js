@@ -15,6 +15,7 @@ let searchController;
 let started = false;
 let summary = '';
 let notice = '';
+let searchArea = '';
 let selected;
 let currentList = [];
 let returnFocus;
@@ -137,7 +138,8 @@ function row(event, items) {
   const article = make('article', 'list-row');
   const details = make('div');
   details.append(make('h3', '', event.title), make('p', '', [formatDate(event.start),
-    event.mode || 'Mode not stated', status(event), event.eligibility].join(' · ')));
+    event.mode || 'Mode not stated', Number.isFinite(event.distanceKm) ? event.distanceKm + ' km away' : '',
+    status(event), event.eligibility].filter(Boolean).join(' · ')));
   const open = button('Details', 'secondary', () => openEvent(event, items));
   open.setAttribute('aria-label', 'Details for ' + event.title);
   article.append(details, open);
@@ -180,7 +182,8 @@ function render() {
   const count = items.length;
   const unit = log ? 'saved hackathon' : 'result';
   $('#view-title').textContent = active[0].toUpperCase() + active.slice(1);
-  $('#summary').textContent = base.length || (started && !log) ? count + ' ' + unit + (count === 1 ? '' : 's') : '';
+  $('#summary').textContent = base.length || (started && !log) ?
+    count + ' ' + unit + (count === 1 ? '' : 's') + (!log && searchArea ? ' · ' + searchArea : '') : '';
   $('#feedback').textContent = notice;
   $('#feedback').hidden = !notice;
   $('#coverage').hidden = log || !started;
@@ -252,7 +255,9 @@ function renderEvent() {
   const fields = make('dl', 'details');
   const values = {
     Dates: [formatDate(event.start), event.end && event.end !== event.start ? formatDate(event.end) : ''].filter(Boolean).join(' – '),
-    'Apply by': formatDate(event.deadline), Organiser: event.organiser, Mode: event.mode, Location: event.venue || event.region,
+    'Apply by': formatDate(event.deadline), Organiser: event.organiser, Mode: event.mode,
+    Location: [...new Set([event.venue, event.locality, event.region].filter(Boolean))].join(', '),
+    'Approximate distance': Number.isFinite(event.distanceKm) ? event.distanceKm + ' km' : '',
     'Team size': event.teamSize, Fee: event.fee, Prizes: event.prize, Themes: event.tags?.join(', '), 'Last checked': lastChecked(event.checkedAt)
   };
   for (const [label, value] of Object.entries(values)) {
@@ -353,29 +358,47 @@ async function* stream(body) {
 }
 
 function preferences() {
-  const values = Object.fromEntries(new FormData(form));
-  const dayMatch = values.interest.match(/\b(?:next|within)\s+(\d{1,3})\s+days?\b/i);
-  if (dayMatch && +dayMatch[1] >= 1 && +dayMatch[1] <= 120 && values.days === '60') values.days = dayMatch[1];
-  if (!values.mode && /\bonline\b/i.test(values.interest)) values.mode = 'Online';
-  const topic = values.interest.replace(/\b(?:next|within)\s+\d{1,3}\s+days?\b/ig, '')
-    .replace(/\b(?:online|hackathons?|tech events?)\b/ig, '').replace(/^[,\s]+|[,\s]+$/g, '');
-  values.interest = topic || values.interest.trim();
-  return values;
+  return Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
 }
 
 function profileCaption(values) {
-  $('#profile-caption').textContent = [values.institution, 'Year ' + values.year,
-    +values.team === 1 ? 'Solo' : 'Team of ' + values.team, 'Next ' + values.days + ' days', values.mode, values.region]
-    .filter(Boolean).join(' · ');
+  $('#profile-caption').textContent = ['Within ' + values.radius + ' km', 'Next ' + (values.days || '60') + ' days',
+    values.mode, values.interest].filter(Boolean).join(' · ');
+}
+
+const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+function editSearch() {
+  const hero = $('.hero');
+  hero.classList.remove('cast-start', 'casting', 'has-cast');
+  $('#cast-status').hidden = true;
+  form.inert = false;
+  $('#location').focus();
+}
+
+async function playCast(controller, location) {
+  const hero = $('.hero');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  form.inert = true;
+  hero.classList.add('cast-start');
+  $('#cast-title').textContent = 'Searching nearby…';
+  $('#cast-location').textContent = location;
+  if (!reduce) await wait(210);
+  if (controller.signal.aborted) return;
+  hero.classList.add('casting');
+  $('#cast-status').hidden = false;
+  if (!reduce) await wait(1880);
+  hero.classList.replace('casting', 'has-cast');
 }
 
 form.addEventListener('submit', async submission => {
   submission.preventDefault();
   if (searchController) return;
   const input = preferences();
-  if (!input.interest || !input.institution.trim()) {
-    notice = 'Enter a search interest and institution.';
-    render();
+  if (input.location.length < 2) {
+    const field = $('#location');
+    field.setCustomValidity('Enter a city or town.');
+    field.reportValidity();
     return;
   }
   profileCaption(input);
@@ -386,16 +409,20 @@ form.addEventListener('submit', async submission => {
   statuses = new Map();
   notice = 'Casting the net…';
   summary = '';
+  searchArea = '';
   form.querySelector('[type=submit]').disabled = true;
   $('#status-filter').value = '';
   $('#mode-filter').value = '';
   location.hash = 'ocean';
-  const hero = $('.hero');
-  hero.classList.add('casting');
-  setTimeout(() => {
-    hero.classList.remove('casting');
-    $('#results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-  }, 1250);
+  const animation = playCast(controller, input.location);
+  let movedToResults = false;
+  const revealResults = async () => {
+    if (movedToResults) return;
+    movedToResults = true;
+    await animation;
+    if (page() === 'ocean' && !controller.signal.aborted)
+      $('#results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
   render();
   let complete = false;
   try {
@@ -405,20 +432,30 @@ form.addEventListener('submit', async submission => {
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Search returned HTTP ' + response.status + '.');
+      throw new Error(data.error || (response.status === 404 ?
+        'The live search route is missing on this deployment.' : 'Search returned HTTP ' + response.status + '.'));
     }
     for await (const message of stream(response.body)) {
-      if (message.type === 'start') statuses = new Map(message.sources.map(name => [name, { state: 'Queued' }]));
+      if (message.type === 'start') {
+        statuses = new Map(message.sources.map(name => [name, { state: 'Queued' }]));
+        searchArea = message.location ? 'Within ' + message.radius + ' km of ' + message.location : input.location;
+        $('#cast-location').textContent = searchArea;
+      }
       if (message.type === 'source') {
         statuses.set(message.name, message);
         const checked = [...statuses.values()].filter(source => !['Queued', 'Searching'].includes(source.state)).length;
         notice = checked + ' of ' + statuses.size + ' sources checked or attempted.';
       }
-      if (message.type === 'results') events = message.events;
+      if (message.type === 'results') {
+        events = message.events;
+        if (events.length) void revealResults();
+      }
       if (message.type === 'done') {
         complete = true;
         const limited = [...statuses.values()].some(source => source.state !== 'Checked');
         notice = events.length ? 'Search complete.' : 'Search finished without matching events.';
+        $('#cast-title').textContent = events.length ? 'The catch is in' : 'No nearby matches';
+        void revealResults();
         if (message.count < 15 || message.represented < 3) {
           summary = 'Found ' + message.count + ' distinct events across ' + message.represented + ' sources. ' +
             (limited ? 'Some sources were unavailable or partially checked. See coverage above.' :
@@ -431,6 +468,9 @@ form.addEventListener('submit', async submission => {
   } catch (error) {
     notice = controller.signal.aborted ? 'Search stopped. Results received so far are still available.' :
       error.message || 'Search could not finish.';
+    await animation;
+    editSearch();
+    if (!controller.signal.aborted) $('#feedback').scrollIntoView({ block: 'nearest' });
   } finally {
     searchController = undefined;
     form.querySelector('[type=submit]').disabled = false;
@@ -444,11 +484,12 @@ $('#filters-button').addEventListener('click', () => {
   $('#filters-button').setAttribute('aria-expanded', String(!filters.hidden));
 });
 form.addEventListener('input', () => profileCaption(preferences()));
+$('#location').addEventListener('input', event => event.target.setCustomValidity(''));
 form.addEventListener('invalid', event => {
   if (event.target.closest('#filters') && $('#filters').hidden) $('#filters-button').click();
 }, true);
 $('#cancel').addEventListener('click', () => searchController?.abort());
-$('#new-search').addEventListener('click', () => $('#interest').focus());
+$('#new-search').addEventListener('click', editSearch);
 $('#status-filter').addEventListener('change', render);
 $('#mode-filter').addEventListener('change', render);
 window.addEventListener('hashchange', () => {

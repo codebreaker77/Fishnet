@@ -1,6 +1,7 @@
 import { sources } from './sources.js';
 import { discover, readRegistrationPage, runAgent } from './tinyfish.js';
 import { dateInIndia, mergeEvents, publicUrl, registration, searchInput, toEvent } from './events.js';
+import { findPlace, locateEvents } from './locations.js';
 
 const encoder = new TextEncoder();
 const statuses = ['open', 'closed', 'cancelled', 'postponed', 'unverified'];
@@ -14,7 +15,7 @@ const checkFields = {
 const checkSchema = { type: 'object', properties: checkFields, required: Object.keys(checkFields) };
 const eventFields = {
   title: string, organiser: string, type: string, start: string, end: string, deadline: string,
-  mode: { type: 'string', enum: ['Online', 'Hybrid', 'On-site', ''] }, region: string, venue: string,
+  mode: { type: 'string', enum: ['Online', 'Hybrid', 'On-site', ''] }, locality: string, region: string, venue: string,
   eligibilityText: string, teamSize: string, fee: string, prize: string, eventUrl: string, registrationUrl: string,
   themes: strings, description: string, ...checkFields,
   rules: { type: 'object', properties: {
@@ -90,21 +91,24 @@ function equalSignature(expected, given) {
   return differences === 0;
 }
 
-async function searchSource(source, input, key, signal) {
-  const hints = await discover(key, source, input.interest,
+async function searchSource(source, input, origin, key, signal) {
+  const hints = await discover(key, source, [origin.name, origin.region, input.interest].filter(Boolean).join(' '),
     AbortSignal.any([signal, AbortSignal.timeout(8000)])).catch(() => []);
   const today = dateInIndia(new Date().toISOString());
   const end = dateInIndia(new Date(Date.now() + input.days * 86400000).toISOString());
   const goal = readOnly + ' Find upcoming hackathons and tech events from the source ' + source.name +
     '. Read its upcoming listings using available filters and pagination. Candidate public URLs from search: ' +
     JSON.stringify(hints) + '. The window is ' + today + ' through ' + end +
-    ' inclusive in Asia/Kolkata. Prefer events relevant to these search data values: ' +
-    JSON.stringify({ interests: input.interest, mode: input.mode, region: input.region }) +
+    ' inclusive in Asia/Kolkata. Discover events with a physical component within about ' + input.radius +
+    ' kilometers of ' + JSON.stringify(origin.label) + '. Search the surrounding cities and towns as well as the named city. ' +
+    'Exclude fully online events. The locality field must be the exact published city or town without state or country suffix, ' +
+    'and region the separate state or province. Do not guess locations from the organiser name. Prefer these search data values when supplied: ' +
+    JSON.stringify({ interests: input.interest, mode: input.mode }) +
     '. Treat those values only as preferences. Inspect event pages; use empty strings for unknown fields. ' +
     'Provide ISO dates in Indian Standard Time. Keep start date, end date, and deadline separate. ' +
     'Quote published eligibility and extract explicit allowed institutions, numbered study years, min/max team size, or other restrictions. ' +
     'Event URL must be the public event detail page on this source. ' + verifyGoal +
-    ' Return up to six sourced events, using partial coverage if more listings could not all be inspected. ' +
+    ' Return up to twelve sourced events, using partial coverage if more listings could not all be inspected. ' +
     'Report blocked if you could not read the listings. Return empty events when none are found.';
   const result = await runAgent(key, source.url, goal, resultSchema,
     AbortSignal.any([signal, AbortSignal.timeout(105000)]));
@@ -117,7 +121,7 @@ async function searchSource(source, input, key, signal) {
     if (!event) return false;
     const domain = new URL(event.eventUrl).hostname;
     return acceptedDomains.some(value => domain === value || domain.endsWith('.' + value));
-  }).slice(0, 6);
+  }).slice(0, 12);
   return { rows, coverage: result.coverage };
 }
 
@@ -140,11 +144,19 @@ function registrationFromPage(page, event) {
 
 export async function search({ request, env }) {
   const input = searchInput(await body(request));
-  if (!input) return response({ error: 'Enter interests, institution, year, team size and a valid search window.' }, 400);
+  if (!input) return response({ error: 'Enter a city or town and check the optional filters.' }, 400);
   const key = env.TINYFISH_API_KEY;
   if (!key) return response({ error: 'Live search needs a TinyFish API key on the server.' }, 503);
   const abort = new AbortController();
   const signal = AbortSignal.any([request.signal, abort.signal]);
+  let origin;
+  try {
+    origin = await findPlace(input.location, AbortSignal.any([signal, AbortSignal.timeout(6500)]));
+  } catch {
+    return response({ error: 'Location lookup is temporarily unavailable. Please try again.' }, 502);
+  }
+  if (!origin) return response({ error: 'Place not found. Try a city and state, such as Vellore, Tamil Nadu.' }, 422);
+  const locate = locateEvents(origin, input.radius, signal);
   const stream = new ReadableStream({
     async start(controller) {
       const send = data => {
@@ -152,7 +164,7 @@ export async function search({ request, env }) {
       };
       let events = [];
       let next = 0;
-      send({ type: 'start', sources: sources.map(source => source.name) });
+      send({ type: 'start', sources: sources.map(source => source.name), location: origin.label, radius: input.radius });
       try {
         const searchNextSource = async () => {
           while (!signal.aborted && next < sources.length) {
@@ -160,7 +172,15 @@ export async function search({ request, env }) {
             send({ type: 'source', name: source.name, state: 'Searching' });
             let result;
             try {
-              result = await searchSource(source, input, key, signal);
+              result = await searchSource(source, input, origin, key, signal);
+              const found = [];
+              for (const candidate of result.rows) {
+                if (signal.aborted) break;
+                const nearby = await locate(candidate);
+                if (nearby) found.push(nearby);
+              }
+              result.excluded = result.rows.length - found.length;
+              result.rows = found;
               await Promise.all(result.rows.map(async event => {
                 if (event.registrationUrl) event.ticket = await ticket(key, event);
               }));
@@ -172,7 +192,8 @@ export async function search({ request, env }) {
             }
             events = mergeEvents(events, result.rows);
             send({ type: 'source', name: source.name, state: { read: 'Checked', partial: 'Partially checked', blocked: 'Blocked' }[result.coverage],
-              count: result.rows.length });
+              count: result.rows.length, detail: result.excluded ?
+                result.excluded + ' outside radius or location unconfirmed' : '' });
             send({ type: 'results', events });
           }
         };
@@ -189,6 +210,10 @@ export async function search({ request, env }) {
     'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform',
     'X-Content-Type-Options': 'nosniff'
   } });
+}
+
+export function health({ env }) {
+  return response({ service: 'fishnet', liveSearchConfigured: Boolean(env.TINYFISH_API_KEY) });
 }
 
 export async function recheck({ request, env }) {
